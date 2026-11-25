@@ -1,0 +1,60 @@
+spring:
+  application:
+    name: kafka-performance-lab
+
+  # ---- PostgreSQL (local, no Docker) ----
+  datasource:
+    url: jdbc:postgresql://localhost:5432/paymentlab
+    username: ${DB_USER:paymentlab}
+    password: ${DB_PASSWORD:paymentlab}
+    # HikariCP is the default pool. We'll tune it deliberately in Module 3.
+    hikari:
+      pool-name: payment-pool
+
+  # ---- Flyway owns the schema ----
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  # ---- Kafka ----
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # acks=all + idempotent producer: safe defaults we'll dissect in Module 7/10.
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: payment-service
+      # First time this group runs, read from the beginning of the topic.
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        # Trust our event package for JSON -> object mapping.
+        spring.json.trusted.packages: com.paymentlab.payment
+        spring.json.value.default.type: com.paymentlab.payment.PaymentEvent
+
+# ---- Application-specific config ----
+app:
+  kafka:
+    payments-topic: payments.events
+    payments-partitions: 3
+
+# ---- Actuator: expose health + metrics (and kafka/datasource details) ----
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.paymentlab: INFO
+    # Flip to DEBUG to watch offset commits / rebalances in later modules:
+    org.apache.kafka.clients.consumer: WARN
