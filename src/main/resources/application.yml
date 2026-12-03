@@ -70,6 +70,14 @@ app:
     merchant-risk:
       enabled: true
       max-size: 10000
+  # Module 5: processing mode + bounded executor.
+  processing:
+    mode: sync            # sync | async-unsafe | async-safe
+    delay-ms: 0           # artificial per-record work time (saturates the pool)
+    pool:
+      core: 2
+      max: 2
+      queue: 5
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:
