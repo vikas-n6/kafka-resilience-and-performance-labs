@@ -4,18 +4,19 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
 /**
  * Reads PaymentEvents and persists them to PostgreSQL.
  *
- * DELIVERY SEMANTICS (Module 1 baseline): this is AT-LEAST-ONCE.
- * Spring Kafka disables Kafka's auto-commit and, by default, commits the
- * offset only AFTER this method returns normally. So:
- *   - process succeeds -> offset committed -> message not redelivered.
- *   - process throws / app crashes before commit -> offset NOT committed ->
- *     the SAME message is delivered again after restart/rebalance.
- * That means duplicates are possible. We do NOT guard against them yet —
+ * DELIVERY SEMANTICS: AT-LEAST-ONCE, now with MANUAL acknowledgment (Module 2).
+ * Kafka auto-commit is off; this method must call ack.acknowledge() to advance
+ * the offset. So:
+ *   - persist succeeds -> acknowledge() -> offset committed -> no redelivery.
+ *   - persist throws / app crashes before acknowledge() -> offset NOT committed
+ *     -> the SAME record is redelivered after restart/rebalance.
+ * Duplicates are therefore still possible; we do NOT guard against them yet —
  * Module 6 (idempotency) is where we make the INSERT safe against replays.
  */
 @Component
@@ -29,15 +30,24 @@ public class PaymentEventConsumer {
         this.dao = dao;
     }
 
-    @KafkaListener(topics = "${app.kafka.payments-topic}")
-    public void onPaymentEvent(ConsumerRecord<String, PaymentEvent> record) {
+    @KafkaListener(
+            topics = "${app.kafka.payments-topic}",
+            containerFactory = "paymentKafkaListenerContainerFactory")
+    public void onPaymentEvent(ConsumerRecord<String, PaymentEvent> record, Acknowledgment ack) {
         PaymentEvent event = record.value();
-        log.info("Consumed paymentId={} eventId={} status={} from partition={} offset={}",
+        // Thread name makes concurrency visible: each partition is handled by a
+        // distinct consumer thread (e.g. ...-0-C-1, ...-1-C-1, ...-2-C-1).
+        log.info("Consumed paymentId={} eventId={} status={} from partition={} offset={} on thread={}",
                 event.paymentId(), event.eventId(), event.status(),
-                record.partition(), record.offset());
+                record.partition(), record.offset(), Thread.currentThread().getName());
 
         dao.insert(event, record.partition(), record.offset());
 
-        log.info("Persisted paymentId={} eventId={}", event.paymentId(), event.eventId());
+        // MANUAL ack: commit the offset ONLY after the DB write succeeded. If
+        // dao.insert() throws, we never reach this line, the offset is not
+        // committed, and the record is redelivered -> at-least-once.
+        ack.acknowledge();
+
+        log.info("Persisted + acked paymentId={} eventId={}", event.paymentId(), event.eventId());
     }
 }
