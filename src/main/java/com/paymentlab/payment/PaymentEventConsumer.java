@@ -43,6 +43,7 @@ public class PaymentEventConsumer {
 
     private final PaymentPersistenceService persistence;
     private final MerchantRiskService riskService;
+    private final com.paymentlab.resilience.PaymentValidator validator;
     private final ThreadPoolExecutor executor;
     private final Mode mode;
     private final long processingDelayMs;
@@ -54,12 +55,14 @@ public class PaymentEventConsumer {
 
     public PaymentEventConsumer(PaymentPersistenceService persistence,
                                 MerchantRiskService riskService,
+                                com.paymentlab.resilience.PaymentValidator validator,
                                 ThreadPoolExecutor paymentProcessingExecutor,
                                 MeterRegistry registry,
                                 @Value("${app.processing.mode:sync}") String mode,
                                 @Value("${app.processing.delay-ms:0}") long processingDelayMs) {
         this.persistence = persistence;
         this.riskService = riskService;
+        this.validator = validator;
         this.executor = paymentProcessingExecutor;
         this.mode = Mode.valueOf(mode.trim().toUpperCase().replace('-', '_'));
         this.processingDelayMs = processingDelayMs;
@@ -118,6 +121,12 @@ public class PaymentEventConsumer {
                 return;
             }
         }
+        // Module 7: business validation. May throw Transient/Permanent exceptions,
+        // which propagate to the listener and are handled by the DefaultErrorHandler
+        // (retry+backoff, or straight-to-DLT for permanent). Only reached in SYNC
+        // mode — in async modes the throw happens off the listener thread.
+        validator.validate(event);
+
         int riskScore = riskService.getRiskScore(event.merchantCode());
         // Module 6: register + business write in one transaction; replay is a no-op.
         boolean wasNew = persistence.persistIdempotent(

@@ -27,4 +27,18 @@ public class KafkaTopicConfig {
                 .replicas(1) // single local broker
                 .build();
     }
+
+    /**
+     * Module 7: Dead Letter Topic. Same partition count so the default
+     * DeadLetterPublishingRecoverer can preserve the source partition number.
+     */
+    @Bean
+    public NewTopic paymentsDltTopic(
+            @Value("${app.kafka.payments-topic}") String topic,
+            @Value("${app.kafka.payments-partitions}") int partitions) {
+        return TopicBuilder.name(topic + ".DLT")
+                .partitions(partitions)
+                .replicas(1)
+                .build();
+    }
 }
