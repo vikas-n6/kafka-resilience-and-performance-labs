@@ -38,9 +38,14 @@ public class PaymentController {
     @PostMapping
     public ResponseEntity<Map<String, Object>> initiate(@RequestBody InitiatePaymentRequest req) {
         String paymentId = "pay_" + UUID.randomUUID().toString().substring(0, 8);
+        // Module 3: pick from a small HOT set of merchants so the Caffeine cache
+        // has a high hit rate while the merchants table itself is large (500k).
+        String merchantCode = "M" + String.format("%07d",
+                java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 11));
         PaymentEvent event = new PaymentEvent(
                 UUID.randomUUID(),
                 paymentId,
+                merchantCode,
                 req.amount(),
                 req.currency() == null ? "USD" : req.currency(),
                 "INITIATED",

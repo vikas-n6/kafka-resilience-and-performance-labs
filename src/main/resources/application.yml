@@ -7,9 +7,14 @@ spring:
     url: jdbc:postgresql://localhost:5432/paymentlab
     username: ${DB_USER:paymentlab}
     password: ${DB_PASSWORD:paymentlab}
-    # HikariCP is the default pool. We'll tune it deliberately in Module 3.
+    # HikariCP (Module 3: explicit tuning).
     hikari:
       pool-name: payment-pool
+      maximum-pool-size: 10      # hard ceiling on concurrent DB connections
+      minimum-idle: 2
+      connection-timeout: 3000   # ms to wait for a free connection before failing
+      max-lifetime: 1800000      # recycle connections before the DB would
+      validation-timeout: 2000
 
   # ---- Flyway owns the schema ----
   flyway:
@@ -60,6 +65,11 @@ app:
     # Module 2: listener threads. Bounded by partition count (3) — extra threads
     # would sit idle with no partition assigned.
     consumer-concurrency: 3
+  # Module 3: toggle the merchant-risk cache to measure cached vs uncached.
+  cache:
+    merchant-risk:
+      enabled: true
+      max-size: 10000
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:

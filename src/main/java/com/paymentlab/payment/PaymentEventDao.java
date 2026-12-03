@@ -22,15 +22,19 @@ public class PaymentEventDao {
 
     private static final String INSERT = """
             INSERT INTO payment_events
-                (event_id, payment_id, amount, currency, status, event_time, kafka_partition, kafka_offset)
+                (event_id, payment_id, merchant_code, risk_score, amount, currency, status,
+                 event_time, kafka_partition, kafka_offset)
             VALUES
-                (:eventId, :paymentId, :amount, :currency, :status, :eventTime, :partition, :offset)
+                (:eventId, :paymentId, :merchantCode, :riskScore, :amount, :currency, :status,
+                 :eventTime, :partition, :offset)
             """;
 
-    public void insert(PaymentEvent event, int partition, long offset) {
+    public void insert(PaymentEvent event, Integer riskScore, int partition, long offset) {
         var params = new MapSqlParameterSource()
                 .addValue("eventId", event.eventId())
                 .addValue("paymentId", event.paymentId())
+                .addValue("merchantCode", event.merchantCode())
+                .addValue("riskScore", riskScore)
                 .addValue("amount", event.amount())
                 .addValue("currency", event.currency())
                 .addValue("status", event.status())

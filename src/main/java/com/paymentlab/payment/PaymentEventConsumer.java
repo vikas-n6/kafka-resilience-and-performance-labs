@@ -25,9 +25,12 @@ public class PaymentEventConsumer {
     private static final Logger log = LoggerFactory.getLogger(PaymentEventConsumer.class);
 
     private final PaymentEventDao dao;
+    private final com.paymentlab.merchant.MerchantRiskService riskService;
 
-    public PaymentEventConsumer(PaymentEventDao dao) {
+    public PaymentEventConsumer(PaymentEventDao dao,
+                                com.paymentlab.merchant.MerchantRiskService riskService) {
         this.dao = dao;
+        this.riskService = riskService;
     }
 
     @KafkaListener(
@@ -41,7 +44,10 @@ public class PaymentEventConsumer {
                 event.paymentId(), event.eventId(), event.status(),
                 record.partition(), record.offset(), Thread.currentThread().getName());
 
-        dao.insert(event, record.partition(), record.offset());
+        // Module 3: repeated read (cached). This is the lookup we measure/optimize.
+        int riskScore = riskService.getRiskScore(event.merchantCode());
+
+        dao.insert(event, riskScore, record.partition(), record.offset());
 
         // MANUAL ack: commit the offset ONLY after the DB write succeeded. If
         // dao.insert() throws, we never reach this line, the offset is not
