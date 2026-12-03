@@ -41,28 +41,30 @@ public class PaymentEventConsumer {
 
     public enum Mode { SYNC, ASYNC_UNSAFE, ASYNC_SAFE }
 
-    private final PaymentEventDao dao;
+    private final PaymentPersistenceService persistence;
     private final MerchantRiskService riskService;
     private final ThreadPoolExecutor executor;
     private final Mode mode;
     private final long processingDelayMs;
 
     private final Counter processed;
+    private final Counter duplicates;
     private final Counter rejected;
     private final Counter lost;
 
-    public PaymentEventConsumer(PaymentEventDao dao,
+    public PaymentEventConsumer(PaymentPersistenceService persistence,
                                 MerchantRiskService riskService,
                                 ThreadPoolExecutor paymentProcessingExecutor,
                                 MeterRegistry registry,
                                 @Value("${app.processing.mode:sync}") String mode,
                                 @Value("${app.processing.delay-ms:0}") long processingDelayMs) {
-        this.dao = dao;
+        this.persistence = persistence;
         this.riskService = riskService;
         this.executor = paymentProcessingExecutor;
         this.mode = Mode.valueOf(mode.trim().toUpperCase().replace('-', '_'));
         this.processingDelayMs = processingDelayMs;
         this.processed = registry.counter("payment.events.processed");
+        this.duplicates = registry.counter("payment.events.duplicates");
         this.rejected = registry.counter("payment.processing.rejected");
         this.lost = registry.counter("payment.processing.lost");
         log.info("PaymentEventConsumer mode={} delayMs={}", this.mode, processingDelayMs);
@@ -117,7 +119,14 @@ public class PaymentEventConsumer {
             }
         }
         int riskScore = riskService.getRiskScore(event.merchantCode());
-        dao.insert(event, riskScore, record.partition(), record.offset());
-        processed.increment();
+        // Module 6: register + business write in one transaction; replay is a no-op.
+        boolean wasNew = persistence.persistIdempotent(
+                event, riskScore, record.partition(), record.offset());
+        if (wasNew) {
+            processed.increment();
+        } else {
+            duplicates.increment();
+            log.info("DUPLICATE skipped eventId={} paymentId={}", event.eventId(), event.paymentId());
+        }
     }
 }

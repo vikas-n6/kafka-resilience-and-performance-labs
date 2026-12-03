@@ -32,14 +32,36 @@ public class LabController {
     private final MerchantRiskDao merchantRiskDao;
     private final com.paymentlab.backpressure.DbHealthProbe healthProbe;
     private final com.paymentlab.backpressure.BackpressureManager backpressure;
+    private final com.paymentlab.payment.PaymentEventProducer producer;
 
     public LabController(PerfSandboxDao sandboxDao, MerchantRiskDao merchantRiskDao,
                          com.paymentlab.backpressure.DbHealthProbe healthProbe,
-                         com.paymentlab.backpressure.BackpressureManager backpressure) {
+                         com.paymentlab.backpressure.BackpressureManager backpressure,
+                         com.paymentlab.payment.PaymentEventProducer producer) {
         this.sandboxDao = sandboxDao;
         this.merchantRiskDao = merchantRiskDao;
         this.healthProbe = healthProbe;
         this.backpressure = backpressure;
+        this.producer = producer;
+    }
+
+    /**
+     * Module 6: publish the SAME event (identical eventId) `times` times to
+     * simulate Kafka redelivery / duplicate production. The idempotent consumer
+     * must persist it exactly once.
+     */
+    @PostMapping("/duplicate")
+    public Map<String, Object> duplicate(@RequestParam(defaultValue = "5") int times) {
+        java.util.UUID eventId = java.util.UUID.randomUUID();
+        String paymentId = "dup_" + eventId.toString().substring(0, 8);
+        var event = new com.paymentlab.payment.PaymentEvent(
+                eventId, paymentId, "M0000001",
+                new java.math.BigDecimal("7.77"), "USD", "INITIATED",
+                java.time.Instant.now());
+        for (int i = 0; i < times; i++) {
+            producer.publish(event);
+        }
+        return Map.of("eventId", eventId.toString(), "paymentId", paymentId, "publishedTimes", times);
     }
 
     /** Module 4: simulate the DB going down/up to drive backpressure pause/resume. */
