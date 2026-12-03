@@ -30,10 +30,33 @@ public class LabController {
 
     private final PerfSandboxDao sandboxDao;
     private final MerchantRiskDao merchantRiskDao;
+    private final com.paymentlab.backpressure.DbHealthProbe healthProbe;
+    private final com.paymentlab.backpressure.BackpressureManager backpressure;
 
-    public LabController(PerfSandboxDao sandboxDao, MerchantRiskDao merchantRiskDao) {
+    public LabController(PerfSandboxDao sandboxDao, MerchantRiskDao merchantRiskDao,
+                         com.paymentlab.backpressure.DbHealthProbe healthProbe,
+                         com.paymentlab.backpressure.BackpressureManager backpressure) {
         this.sandboxDao = sandboxDao;
         this.merchantRiskDao = merchantRiskDao;
+        this.healthProbe = healthProbe;
+        this.backpressure = backpressure;
+    }
+
+    /** Module 4: simulate the DB going down/up to drive backpressure pause/resume. */
+    @PostMapping("/db-health")
+    public Map<String, Object> dbHealth(@RequestParam String state) {
+        boolean down = "down".equalsIgnoreCase(state);
+        healthProbe.setForcedDown(down);
+        return Map.of("dbForcedDown", down);
+    }
+
+    /** Module 4: current backpressure state. */
+    @GetMapping("/backpressure")
+    public Map<String, Object> backpressureStatus() {
+        return Map.of(
+                "paused", backpressure.isPaused(),
+                "dbForcedDown", healthProbe.isForcedDown(),
+                "lastProbeMillis", healthProbe.getLastProbeMillis());
     }
 
     /** Insert `count` rows single-row vs batched; return the wall-clock for each. */
