@@ -14,6 +14,7 @@ import java.util.UUID;
 public record PaymentEvent(
         UUID eventId,       // unique id for THIS event instance (key for idempotency in Module 6)
         String paymentId,   // business id of the payment (stable across retries/attempts)
+        String merchantCode,// Module 3: drives the merchant risk lookup (repeated read)
         BigDecimal amount,
         String currency,
         String status,      // INITIATED, PROCESSING, COMPLETED, FAILED, ...
