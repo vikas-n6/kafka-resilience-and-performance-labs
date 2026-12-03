@@ -21,12 +21,17 @@ public class MerchantRiskDao {
         this.jdbc = jdbc;
     }
 
-    /** The lookup every payment performs. Seq scan without V3's index. */
+    /**
+     * The lookup every payment performs. Seq scan without V3's index.
+     * Null-safe: an unknown merchant returns null (not an exception), so an
+     * unrecognised merchant_code never crashes processing.
+     */
     public Integer findRiskScore(String merchantCode) {
         var params = new MapSqlParameterSource("code", merchantCode);
-        return jdbc.queryForObject(
+        var results = jdbc.queryForList(
                 "SELECT risk_score FROM merchants WHERE merchant_code = :code LIMIT 1",
                 params, Integer.class);
+        return results.isEmpty() ? null : results.get(0);
     }
 
     /**

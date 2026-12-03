@@ -33,16 +33,81 @@ public class LabController {
     private final com.paymentlab.backpressure.DbHealthProbe healthProbe;
     private final com.paymentlab.backpressure.BackpressureManager backpressure;
     private final com.paymentlab.payment.PaymentEventProducer producer;
+    private final com.paymentlab.resilience.ExternalScoringClient scoringClient;
+    private final io.github.resilience4j.circuitbreaker.CircuitBreaker scoringCircuitBreaker;
 
     public LabController(PerfSandboxDao sandboxDao, MerchantRiskDao merchantRiskDao,
                          com.paymentlab.backpressure.DbHealthProbe healthProbe,
                          com.paymentlab.backpressure.BackpressureManager backpressure,
-                         com.paymentlab.payment.PaymentEventProducer producer) {
+                         com.paymentlab.payment.PaymentEventProducer producer,
+                         com.paymentlab.resilience.ExternalScoringClient scoringClient,
+                         io.github.resilience4j.circuitbreaker.CircuitBreaker scoringCircuitBreaker) {
         this.sandboxDao = sandboxDao;
         this.merchantRiskDao = merchantRiskDao;
         this.healthProbe = healthProbe;
         this.backpressure = backpressure;
         this.producer = producer;
+        this.scoringClient = scoringClient;
+        this.scoringCircuitBreaker = scoringCircuitBreaker;
+    }
+
+    /**
+     * Module 7: publish events engineered to fail.
+     *   type=poison -> PermanentException (straight to DLT, no retries)
+     *   type=flaky  -> transient, recovers after a couple retries (no DLT)
+     *   type=flakyx -> always transient, exhausts retries -> DLT
+     * The type is carried as the merchantCode sentinel the PaymentValidator reads.
+     */
+    @PostMapping("/inject")
+    public Map<String, Object> inject(@RequestParam(defaultValue = "poison") String type,
+                                      @RequestParam(defaultValue = "1") int times) {
+        String sentinel = switch (type.toLowerCase()) {
+            case "poison" -> "POISON";
+            case "flaky" -> "FLAKY";
+            case "flakyx" -> "FLAKYX";
+            default -> throw new IllegalArgumentException("type must be poison|flaky|flakyx");
+        };
+        for (int i = 0; i < times; i++) {
+            var e = new com.paymentlab.payment.PaymentEvent(
+                    java.util.UUID.randomUUID(),
+                    "fail_" + java.util.UUID.randomUUID().toString().substring(0, 8),
+                    sentinel, new java.math.BigDecimal("3.33"), "USD", "INITIATED",
+                    java.time.Instant.now());
+            producer.publish(e);
+        }
+        return Map.of("type", type, "sentinel", sentinel, "publishedTimes", times);
+    }
+
+    /** Module 7: toggle the simulated external scoring dependency up/down. */
+    @PostMapping("/cb-dependency")
+    public Map<String, Object> cbDependency(@RequestParam String state) {
+        scoringClient.setDown("down".equalsIgnoreCase(state));
+        return Map.of("externalScoringDown", scoringClient.isDown());
+    }
+
+    /** Module 7: make N circuit-breaker-protected calls; report the breakdown + state. */
+    @GetMapping("/cb-call")
+    public Map<String, Object> cbCall(@RequestParam(defaultValue = "10") int n) {
+        int ok = 0, failed = 0, notPermitted = 0;
+        for (int i = 0; i < n; i++) {
+            java.util.function.Supplier<Integer> decorated =
+                    io.github.resilience4j.circuitbreaker.CircuitBreaker.decorateSupplier(
+                            scoringCircuitBreaker, () -> scoringClient.score("p" + System.nanoTime()));
+            try {
+                decorated.get();
+                ok++;
+            } catch (io.github.resilience4j.circuitbreaker.CallNotPermittedException e) {
+                notPermitted++; // circuit OPEN -> failed fast, dependency not touched
+            } catch (Exception e) {
+                failed++;
+            }
+        }
+        return Map.of(
+                "calls", n,
+                "ok", ok,
+                "failed", failed,
+                "notPermittedFastFail", notPermitted,
+                "circuitState", scoringCircuitBreaker.getState().name());
     }
 
     /**
