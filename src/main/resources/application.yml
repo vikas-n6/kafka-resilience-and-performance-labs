@@ -32,7 +32,22 @@ spring:
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      # Module 2: commit offsets ourselves (see KafkaConsumerConfig manual ack).
+      enable-auto-commit: false
+      # Max records returned by ONE poll(). NOT the parallelism: these are handed
+      # to the listener one-by-one on the same thread unless you add your own
+      # executor (Module 5). Smaller value -> more frequent commits, less rework
+      # on failure; larger -> higher throughput, bigger redelivery window.
+      max-poll-records: 50
       properties:
+        # max time between polls before the broker considers us dead and
+        # triggers a rebalance. Must exceed worst-case time to process one
+        # poll batch (max-poll-records * per-record time).
+        max.poll.interval.ms: 300000
+        # group membership liveness, maintained by the background heartbeat
+        # thread; broker evicts us if no heartbeat within this window.
+        session.timeout.ms: 45000
+        heartbeat.interval.ms: 3000
         # Trust our event package for JSON -> object mapping.
         spring.json.trusted.packages: com.paymentlab.payment
         spring.json.value.default.type: com.paymentlab.payment.PaymentEvent
@@ -42,6 +57,9 @@ app:
   kafka:
     payments-topic: payments.events
     payments-partitions: 3
+    # Module 2: listener threads. Bounded by partition count (3) — extra threads
+    # would sit idle with no partition assigned.
+    consumer-concurrency: 3
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:
