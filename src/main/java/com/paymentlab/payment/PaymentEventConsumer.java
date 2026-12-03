@@ -1,59 +1,123 @@
 package com.paymentlab.payment;
 
+import com.paymentlab.merchant.MerchantRiskService;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+
 /**
- * Reads PaymentEvents and persists them to PostgreSQL.
+ * Reads PaymentEvents and persists them. Module 5 adds three processing modes to
+ * contrast SAFE vs UNSAFE offset handling when offloading to a thread pool:
  *
- * DELIVERY SEMANTICS: AT-LEAST-ONCE, now with MANUAL acknowledgment (Module 2).
- * Kafka auto-commit is off; this method must call ack.acknowledge() to advance
- * the offset. So:
- *   - persist succeeds -> acknowledge() -> offset committed -> no redelivery.
- *   - persist throws / app crashes before acknowledge() -> offset NOT committed
- *     -> the SAME record is redelivered after restart/rebalance.
- * Duplicates are therefore still possible; we do NOT guard against them yet —
- * Module 6 (idempotency) is where we make the INSERT safe against replays.
+ *   SYNC          - process on the listener thread, then ack. (Modules 2-4.)
+ *   ASYNC_UNSAFE  - ack IMMEDIATELY, then hand the record to the executor.
+ *                   THE BUG: the offset is committed before the work runs, so if
+ *                   the pool REJECTS the task (queue full) or the app dies before
+ *                   the task finishes, the event is gone forever — the offset
+ *                   already moved past it. Handing a record to an in-memory
+ *                   executor is NOT the same as processing it.
+ *   ASYNC_SAFE    - submit to the executor but ack ONLY after the task completes;
+ *                   on rejection, run the task on the listener thread
+ *                   (caller-runs). Nothing is lost, but note you no longer get
+ *                   "free" parallelism — correctness costs you the backpressure.
+ *
+ * AT-LEAST-ONCE still holds in SYNC/ASYNC_SAFE (ack after success). ASYNC_UNSAFE
+ * degrades to at-most-once / lossy, which is the whole point of the demo.
  */
 @Component
 public class PaymentEventConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentEventConsumer.class);
 
+    public enum Mode { SYNC, ASYNC_UNSAFE, ASYNC_SAFE }
+
     private final PaymentEventDao dao;
-    private final com.paymentlab.merchant.MerchantRiskService riskService;
+    private final MerchantRiskService riskService;
+    private final ThreadPoolExecutor executor;
+    private final Mode mode;
+    private final long processingDelayMs;
+
+    private final Counter processed;
+    private final Counter rejected;
+    private final Counter lost;
 
     public PaymentEventConsumer(PaymentEventDao dao,
-                                com.paymentlab.merchant.MerchantRiskService riskService) {
+                                MerchantRiskService riskService,
+                                ThreadPoolExecutor paymentProcessingExecutor,
+                                MeterRegistry registry,
+                                @Value("${app.processing.mode:sync}") String mode,
+                                @Value("${app.processing.delay-ms:0}") long processingDelayMs) {
         this.dao = dao;
         this.riskService = riskService;
+        this.executor = paymentProcessingExecutor;
+        this.mode = Mode.valueOf(mode.trim().toUpperCase().replace('-', '_'));
+        this.processingDelayMs = processingDelayMs;
+        this.processed = registry.counter("payment.events.processed");
+        this.rejected = registry.counter("payment.processing.rejected");
+        this.lost = registry.counter("payment.processing.lost");
+        log.info("PaymentEventConsumer mode={} delayMs={}", this.mode, processingDelayMs);
     }
 
     @KafkaListener(
             topics = "${app.kafka.payments-topic}",
             containerFactory = "paymentKafkaListenerContainerFactory")
     public void onPaymentEvent(ConsumerRecord<String, PaymentEvent> record, Acknowledgment ack) {
+        switch (mode) {
+            case SYNC -> {
+                process(record);
+                ack.acknowledge();
+            }
+            case ASYNC_UNSAFE -> {
+                // BUG ON PURPOSE: commit the offset before the work is done.
+                ack.acknowledge();
+                try {
+                    executor.execute(() -> process(record));
+                } catch (RejectedExecutionException e) {
+                    rejected.increment();
+                    lost.increment(); // acked already -> this event is lost
+                    log.warn("LOST (unsafe): paymentId={} offset={} rejected after ack",
+                            record.value().paymentId(), record.offset());
+                }
+            }
+            case ASYNC_SAFE -> {
+                try {
+                    Future<?> f = executor.submit(() -> process(record));
+                    f.get(); // wait for completion before acking
+                } catch (RejectedExecutionException e) {
+                    rejected.increment();
+                    process(record); // caller-runs fallback: no loss
+                } catch (Exception e) {
+                    // do NOT ack -> record is redelivered (at-least-once preserved)
+                    log.error("processing failed, not acking offset={}", record.offset(), e);
+                    return;
+                }
+                ack.acknowledge(); // only after the work actually completed
+            }
+        }
+    }
+
+    private void process(ConsumerRecord<String, PaymentEvent> record) {
         PaymentEvent event = record.value();
-        // Thread name makes concurrency visible: each partition is handled by a
-        // distinct consumer thread (e.g. ...-0-C-1, ...-1-C-1, ...-2-C-1).
-        log.info("Consumed paymentId={} eventId={} status={} from partition={} offset={} on thread={}",
-                event.paymentId(), event.eventId(), event.status(),
-                record.partition(), record.offset(), Thread.currentThread().getName());
-
-        // Module 3: repeated read (cached). This is the lookup we measure/optimize.
+        if (processingDelayMs > 0) {
+            try {
+                Thread.sleep(processingDelayMs); // simulate slow work to saturate the pool
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
         int riskScore = riskService.getRiskScore(event.merchantCode());
-
         dao.insert(event, riskScore, record.partition(), record.offset());
-
-        // MANUAL ack: commit the offset ONLY after the DB write succeeded. If
-        // dao.insert() throws, we never reach this line, the offset is not
-        // committed, and the record is redelivered -> at-least-once.
-        ack.acknowledge();
-
-        log.info("Persisted + acked paymentId={} eventId={}", event.paymentId(), event.eventId());
+        processed.increment();
     }
 }
