@@ -35,13 +35,17 @@ public class LabController {
     private final com.paymentlab.payment.PaymentEventProducer producer;
     private final com.paymentlab.resilience.ExternalScoringClient scoringClient;
     private final io.github.resilience4j.circuitbreaker.CircuitBreaker scoringCircuitBreaker;
+    private final com.paymentlab.reconciliation.ReconciliationService reconciliation;
+    private final com.paymentlab.gateway.PaymentDao paymentDao;
 
     public LabController(PerfSandboxDao sandboxDao, MerchantRiskDao merchantRiskDao,
                          com.paymentlab.backpressure.DbHealthProbe healthProbe,
                          com.paymentlab.backpressure.BackpressureManager backpressure,
                          com.paymentlab.payment.PaymentEventProducer producer,
                          com.paymentlab.resilience.ExternalScoringClient scoringClient,
-                         io.github.resilience4j.circuitbreaker.CircuitBreaker scoringCircuitBreaker) {
+                         io.github.resilience4j.circuitbreaker.CircuitBreaker scoringCircuitBreaker,
+                         com.paymentlab.reconciliation.ReconciliationService reconciliation,
+                         com.paymentlab.gateway.PaymentDao paymentDao) {
         this.sandboxDao = sandboxDao;
         this.merchantRiskDao = merchantRiskDao;
         this.healthProbe = healthProbe;
@@ -49,6 +53,29 @@ public class LabController {
         this.producer = producer;
         this.scoringClient = scoringClient;
         this.scoringCircuitBreaker = scoringCircuitBreaker;
+        this.reconciliation = reconciliation;
+        this.paymentDao = paymentDao;
+    }
+
+    /** Module 9: run one reconciliation pass now (staleSeconds=0 = all PENDING eligible). */
+    @PostMapping("/reconcile")
+    public com.paymentlab.reconciliation.ReconciliationResult reconcile(
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(defaultValue = "0") int staleSeconds) {
+        return reconciliation.reconcileOnce(limit, staleSeconds);
+    }
+
+    /**
+     * Module 9: insert a PENDING payment the gateway has NO record of, so
+     * reconciliation sees UNKNOWN and must leave it PENDING (not mark it FAILED).
+     */
+    @PostMapping("/orphan-pending")
+    public Map<String, Object> orphanPending() {
+        String paymentId = "pay_orphan_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        String key = "idem_unknown_" + java.util.UUID.randomUUID();
+        paymentDao.insertPending(paymentId, key, new java.math.BigDecimal("1.00"), "USD");
+        return Map.of("paymentId", paymentId,
+                "note", "gateway has no record -> reconciliation must leave PENDING (UNKNOWN), never FAIL");
     }
 
     /**

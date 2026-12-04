@@ -83,6 +83,10 @@ app:
     webhook-secret: local-dev-secret
     callback-url: http://localhost:8080/api/gateway/callback
     callback-delay-ms: 300
+  # Module 9: reconciliation worker.
+  reconciliation:
+    interval-ms: 5000      # scheduled pass cadence
+    stale-seconds: 30      # a PENDING payment older than this is reconciled by the scheduler
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:
