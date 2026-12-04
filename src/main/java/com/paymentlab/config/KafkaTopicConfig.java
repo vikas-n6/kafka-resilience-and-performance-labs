@@ -41,4 +41,10 @@ public class KafkaTopicConfig {
                 .replicas(1)
                 .build();
     }
+
+    /** Module 10: topic the outbox publishes PaymentCompleted events to. */
+    @Bean
+    public NewTopic sagaTopic(@Value("${app.saga.topic:saga.payment-completed}") String topic) {
+        return TopicBuilder.name(topic).partitions(3).replicas(1).build();
+    }
 }

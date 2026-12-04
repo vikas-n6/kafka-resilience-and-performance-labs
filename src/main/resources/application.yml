@@ -87,6 +87,11 @@ app:
   reconciliation:
     interval-ms: 5000      # scheduled pass cadence
     stale-seconds: 30      # a PENDING payment older than this is reconciled by the scheduler
+  # Module 10: transactional outbox + saga.
+  saga:
+    topic: saga.payment-completed
+  outbox:
+    interval-ms: 1000      # outbox publisher poll cadence
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:
