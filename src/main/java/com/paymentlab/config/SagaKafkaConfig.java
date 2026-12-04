@@ -5,7 +5,7 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import com.paymentlab.payment.PaymentEvent;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.kafka.KafkaConnectionDetails;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -37,10 +37,9 @@ public class SagaKafkaConfig {
     }
 
     @Bean
-    public KafkaTemplate<String, String> sagaKafkaTemplate(
-            @Value("${spring.kafka.bootstrap-servers}") String bootstrap) {
+    public KafkaTemplate<String, String> sagaKafkaTemplate(KafkaConnectionDetails kafka) {
         Map<String, Object> cfg = new HashMap<>();
-        cfg.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
+        cfg.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, String.join(",", kafka.getBootstrapServers()));
         cfg.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         cfg.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         cfg.put(ProducerConfig.ACKS_CONFIG, "all");
@@ -50,9 +49,9 @@ public class SagaKafkaConfig {
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, String> sagaListenerContainerFactory(
-            @Value("${spring.kafka.bootstrap-servers}") String bootstrap) {
+            KafkaConnectionDetails kafka) {
         Map<String, Object> cfg = new HashMap<>();
-        cfg.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap);
+        cfg.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, String.join(",", kafka.getBootstrapServers()));
         cfg.put(ConsumerConfig.GROUP_ID_CONFIG, "saga-service");
         cfg.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         cfg.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
