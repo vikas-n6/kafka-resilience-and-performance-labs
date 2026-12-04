@@ -78,6 +78,11 @@ app:
       core: 2
       max: 2
       queue: 5
+  # Module 8: simulated payment gateway + webhook.
+  gateway:
+    webhook-secret: local-dev-secret
+    callback-url: http://localhost:8080/api/gateway/callback
+    callback-delay-ms: 300
 
 # ---- Actuator: expose health + metrics (and kafka/datasource details) ----
 management:
