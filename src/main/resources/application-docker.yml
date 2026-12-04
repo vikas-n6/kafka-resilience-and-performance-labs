@@ -1,0 +1,26 @@
+# Phase 2: activated with SPRING_PROFILES_ACTIVE=docker. Datasource/Kafka come
+# from environment variables (set in docker-compose / k8s), using Spring Boot's
+# relaxed binding (SPRING_DATASOURCE_URL, KAFKA_BOOTSTRAP, APP_GATEWAY_*).
+management:
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true          # exposes /actuator/health/liveness and /readiness
+      group:
+        readiness:
+          include: readinessState, db
+        liveness:
+          include: livenessState
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus
+
+# Production-style structured (JSON/ECS) console logs for log aggregation.
+logging:
+  structured:
+    format:
+      console: ecs
+  level:
+    com.paymentlab: INFO

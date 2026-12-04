@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-lab
+spec:
+  selector: { app: payment-lab }
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP

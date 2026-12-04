@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-lab
+  labels: { app: payment-lab }
+spec:
+  replicas: 2                       # Module 9's SKIP LOCKED leasing makes >1 safe
+  selector:
+    matchLabels: { app: payment-lab }
+  template:
+    metadata:
+      labels: { app: payment-lab }
+    spec:
+      containers:
+        - name: app
+          image: kafka-performance-lab:latest   # push to your registry
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef: { name: payment-lab-config }
+            - secretRef: { name: payment-lab-secrets }
+          resources:
+            requests: { cpu: "250m", memory: "512Mi" }
+            limits: { cpu: "1", memory: "1Gi" }
+          # Actuator probes (enabled by the docker profile).
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            initialDelaySeconds: 40
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          startupProbe:                 # give the app time to boot before liveness kicks in
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            failureThreshold: 20
+            periodSeconds: 5

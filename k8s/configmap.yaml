@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payment-lab-config
+data:
+  SPRING_PROFILES_ACTIVE: "docker"
+  # Point these at your managed Postgres / Kafka (or in-cluster services).
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/paymentlab"
+  SPRING_DATASOURCE_USERNAME: "paymentlab"
+  KAFKA_BOOTSTRAP: "kafka:9092"

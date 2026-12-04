@@ -16,4 +16,5 @@ target/
 
 # Local env overrides (never commit secrets)
 *.env
+.env
 application-local.yml

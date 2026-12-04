@@ -62,6 +62,29 @@ brew services stop kafka postgresql@17
 
 Health/metrics: `http://localhost:8080/actuator/health`, `/actuator/metrics`.
 
-## Modules
-1. **Kafka fundamentals** — producer → topic → consumer → Postgres (at-least-once). ← current
-2–10. Consumer config & concurrency, DB performance, backpressure/pause-resume, thread pools, idempotency, retry/DLQ/circuit-breaker, sync vs async gateway, reconciliation, transactional outbox + saga.
+## Modules (all complete — `docs/measurements/module-N.md` has real numbers)
+1. Kafka fundamentals — producer → topic → consumer → Postgres (at-least-once)
+2. Consumer config & concurrency — manual ack, listener concurrency, poll tuning
+3. DB performance — HikariCP, missing index, Caffeine cache, batch writes, pool exhaustion
+4. Backpressure — listener pause/resume driven by DB health
+5. Thread pools — bounded executor, safe vs unsafe async acknowledgment
+6. Idempotency — inbox table + atomic register-and-write
+7. Retry / DLQ / circuit breaker — backoff, dead-letter, transient vs permanent, Resilience4j
+8. Sync vs async gateway — 202 + signed webhook, duplicate/auth handling
+9. Reconciliation — `SELECT … FOR UPDATE SKIP LOCKED`, stable key, fencing, UNKNOWN≠FAILED
+10. Transactional outbox + saga — atomic outbox, compensating refund
+
+## Testing
+Unit (Mockito) + integration & E2E (Testcontainers). See **`docs/testing.md`**.
+```bash
+./mvnw test      # unit only, no Docker
+./mvnw verify    # + integration & E2E (needs Docker; colima notes in docs/testing.md)
+```
+
+## Deployment (Phase 2)
+Dockerfile, docker-compose (Kafka+Postgres+app), Actuator probes, externalized
+config/secrets, Kubernetes manifests (`k8s/`), and GitHub Actions CI. See
+**`docs/deployment.md`**.
+```bash
+docker compose up -d        # full stack
+```
